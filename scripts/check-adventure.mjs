@@ -130,6 +130,75 @@ assert.equal(node('#header-count').textContent, 1, 'The old amethyst stamp shoul
 assert.equal(node('#chapter-case').disabled, true);
 click([], {station:routes[0].id}, false);
 assert(!gameDialog.open, 'A locked case must not open.');
+
+// An interrupted visit from a map shortcut must not send the player to chapter one.
+assert(html.indexOf('id="start-button"') < html.indexOf('class="map-board"'));
+const before = values.get(progress.key);
+const restart = () => { gameDialog.close(); initialize(); };
+const resume = id => {
+  assert.equal(node('#start-button').dataset.station, id);
+  click([], {station:id}, false);
+};
+openStation('fluorite');
+assert.match(content.innerHTML, /紫外光/);
+click(['data-answer'], {answer:0});
+click(['data-retry']);
+assert.match(content.innerHTML, /quiz-evidence" open/);
+click(['data-answer'], {answer:1});
+restart();
+resume('fluorite');
+assert.match(content.innerHTML, /② 比较与推理/);
+assert.equal(content.innerHTML.match(/<small>硬度 /g).length, 3);
+click(['data-answer'],{answer:1});
+assert.match(node('#feedback').innerHTML,/从软到硬/);
+click(['data-retry']);
+click(['data-observe']);
+assert.match(content.innerHTML,/回到第二题/);
+click(['data-next']);
+assert.match(content.innerHTML,/② 比较与推理/);
+click(['data-answer'],{answer:2});
+restart();
+assert.match(node('#start-button').innerHTML,/领取印章/);
+assert.equal(values.get(progress.key),before,'A resume point must never count as an earned stamp.');
+resume('fluorite');
+assert.match(node('#feedback').innerHTML,/data-collect/);
+click(['data-collect']);
+assert.match(content.innerHTML,/再收集 9 枚/);
+restart();
+assert.equal(node('#start-button').dataset.station, 'pyrite');
+click([], {route:routes[1].id});
+assert.equal(node('#start-button').dataset.station, 'aquamarine');
+openStation('aquamarine');
+solve('advance');
+gameDialog.close();
+openStation('quartz');
+restart();
+resume('quartz');
+assert.match(content.innerHTML,/① 线索挑战/);
+gameDialog.close();
+click([], {station:'aquamarine'}, false);
+assert.match(content.innerHTML,/② 比较与推理/);
+values.set(progress.trailKey,JSON.stringify({last:'unknown',drafts:{quartz:[1,0,1],unknown:[1]}}));
+assert.equal(progress.readTrail(storage,allowed).last,null);
+assert.equal(Object.keys(progress.readTrail(storage,allowed).drafts).length,0);
+values.set(progress.trailKey,JSON.stringify({last:'quartz',drafts:{quartz:[0,0]}}));
+restart();
+resume('quartz');
+assert.match(content.innerHTML,/data-next/,'Invalid answers must restart the evidence step.');
+assert.equal(progress.saveTrail(blocked,{}),false);
+gameContext.localStorage=blocked;
+restart();
+openStation('quartz');
+solve('advance');
+solve('collect');
+assert.match(content.innerHTML,/请先别刷新/);
+assert.match(node('#island-save-status').textContent,/没能保存/);
+gameContext.localStorage=storage;
+values.delete(progress.trailKey);
+values.set(progress.key,before);
+restart();
+console.log('交互检查通过：跨章续玩、错题提示、回看、待领章恢复和异常存储。');
+
 for (const route of routes) {
   for (const id of route.ids) {
     openStation(id);
@@ -142,8 +211,12 @@ for (const route of routes) {
     gameDialog.close();
   }
   assert.equal(node('#chapter-case').disabled, false);
+  assert.equal(node('#start-button').dataset.station,route.id);
   openStation(route.id);
   solve('advance');
+  restart();
+  resume(route.id);
+  assert.match(content.innerHTML,/② 比较与推理/);
   solve('collect');
   gameDialog.close();
 }

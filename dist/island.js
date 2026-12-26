@@ -12,8 +12,23 @@ document.addEventListener('DOMContentLoaded', () => {
   const dialog = $('#explore-dialog');
   const content = $('#dialog-content');
   const featured = {amethyst:'紫水晶洞', fluorite:'萤石山谷', pyrite:'金色矿洞'};
+  // Short extracts from the longer specimen cards, also shown on the first retry.
+  const clues = {
+    amethyst:'紫水晶和白水晶颜色不同。对照家族卡，两张都写着「石英」。',
+    quartz:'石英表里的小石英片接上电路，会有节奏地振动。想想钟表怎样数秒。',
+    'rose-quartz':'光穿过粉晶时，里面细小的包裹体会改变光的方向。',
+    fluorite:'有些萤石在特定紫外光下能发出可见光。关掉光源后，通常就看不到这种荧光了。',
+    pyrite:'黄铁矿有金色光泽。成分卡上的 Fe 代表铁，S 代表硫。',
+    malachite:'孔雀石的纹带适合用彩笔来模仿。把标本留在盒里，不要研磨或接触粉末。',
+    agate:'玛瑙生长时，周围环境会变化。每层条带长出来的时间不一定相同。',
+    aquamarine:'海蓝宝石的颜色像海水。它也能在陆地上的岩石里长出来。'
+  };
   const total = gems.size;
-  let activeRoute = routes[0];
+  const routeOf = id => routes.find(route => route.id === id || route.ids.includes(id));
+  let trail = progress.readTrail(getStorage(), allowed);
+  let activeRoute = routeOf(trail.last) || routes[0];
+  let trailSaved = true;
+  let stampsSaved = true;
   let completed = new Set(progress.read(getStorage(), allowed));
   let current = null;
   let trigger = null;
@@ -28,30 +43,58 @@ document.addEventListener('DOMContentLoaded', () => {
   const count = route => route.ids.filter(id => completed.has(id)).length;
   const title = id => featured[id] || gems.get(id).name;
   const canOpenCase = route => count(route) === route.ids.length;
-  function recommend() {
-    for (const route of routes) {
-      const remaining = route.ids.find(id => !completed.has(id));
+  function recommend(preferred) {
+    for (const route of [preferred, ...routes.filter(item => item !== preferred)]) {
+      const start = completed.has(trail.last) ? route.ids.indexOf(trail.last) + 1 : 0;
+      const order = route.ids.slice(start).concat(route.ids.slice(0,start));
+      const remaining = order.find(id => !completed.has(id) && trail.drafts[id])
+        || order.find(id => !completed.has(id));
       if (remaining) return remaining;
       if (!completed.has(route.id)) return route.id;
     }
     return null;
   }
-  function nextInRoute() {
-    const route = current.route;
-    const remaining = route.ids.find(id => !completed.has(id));
-    if (remaining) return remaining;
-    if (!completed.has(route.id)) return route.id;
-    return recommend();
+  function remember(id, answers) {
+    if (trailSaved) trail = progress.readTrail(getStorage(), allowed);
+    trail.last = id;
+    if (completed.has(id)) delete trail.drafts[id];
+    else if (answers) {
+      const previous = trail.drafts[id];
+      // A slower tab returning to a question must not undo a later correct answer.
+      if (!previous || previous.length <= answers.length ||
+          !previous.every((choice,i) => choice === current.questions[i].answer)) {
+        trail.drafts[id] = [...answers];
+      }
+    }
+    trailSaved = progress.saveTrail(getStorage(), trail);
+    setSaveStatus(trailSaved && stampsSaved);
+    if (dialog.open && (!stampsSaved || !trailSaved)) $('.dialog-safety').textContent = saveWarning;
   }
+  const saveWarning = '进度暂时只能留在本页，请先别刷新。';
   const taskName = id => routes.find(route => route.id === id)?.caseTitle || title(id);
   function setSaveStatus(saved) {
     const status = $('#island-save-status');
     status.textContent = saved
-      ? '印章和案件记录保存在当前浏览器，下次可以接着探索。'
-      : '当前浏览器无法保存进度，本次页面仍可继续探索。';
+      ? '进度保存在当前浏览器，下次可以接着探索。'
+      : '进度没能保存到浏览器。留在本页还能继续，刷新可能丢失进度。';
     status.classList.toggle('unsaved', !saved);
   }
   function renderRoutes() {
+    const pending = trail.last;
+    const next = routeOf(pending) === activeRoute && !completed.has(pending)
+      && (gems.has(pending) || canOpenCase(activeRoute)) ? pending : recommend(activeRoute);
+    const route = routeOf(next);
+    const draft = next && trail.drafts[next];
+    const isCase = next && next === route.id;
+    const stage = draft ? ['第一题','第二题',isCase ? '提交结论' : '领取印章'][draft.length] : '';
+    const started = completed.size > 0 || trail.last;
+    $('#start-title').textContent = !next ? '全岛调查完成！' : stage ? route.title + ' · 上次玩到这里'
+      : isCase ? route.title + ' · 案件已解锁！' : route.title + ' · 已收集 ' + count(route) + ' / ' + route.ids.length + ' 枚印章';
+    $('#start-note').textContent = !next ? '重游喜欢的地点，写下新发现。' : isCase ? route.caseTitle
+      : !started ? '找线索，答对两题，收下第一枚印章！' : caseHint(route);
+    $('#start-button').dataset.station = next || routes[0].ids[0];
+    $('#start-button').innerHTML = (next ? (started ? '继续 · ' : '出发 · ') + escape(isCase ? '破案' : title(next)) +
+      (stage ? ' · ' + stage : '') : '重游紫水晶洞') + icon('arrow');
     $('#route-picker').innerHTML = routes.map((route, index) =>
       '<button class="route-choice" data-route="' + route.id + '" aria-pressed="' + (route === activeRoute) +
       '" style="--route-tint:' + route.tint + '"><span aria-hidden="true">' + route.mark +
@@ -64,9 +107,10 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#station-grid').innerHTML = activeRoute.ids.map((id, index) => {
       const gem = gems.get(id);
       const done = completed.has(id);
+      const status = done ? '已获得印章' : trail.drafts[id] ? ['第一题','第二题','待领章'][trail.drafts[id].length] : id === next ? '下一站' : '';
       return '<button class="station-tile" data-station="' + id + '" aria-label="探索' + escape(gem.name) +
-        (done ? '，已获得印章' : '') + '"><span class="trail-number' + (done ? ' earned' : '') +
-        '" aria-hidden="true">' + (done ? '✓' : String(index + 1).padStart(2,'0')) +
+        (status ? '，' + status : '') + '"><span class="trail-number' + (done ? ' earned' : status ? ' pending' : '') +
+        '" aria-hidden="true">' + (done ? '✓' : status || String(index + 1).padStart(2,'0')) +
         '</span><strong>' + escape(gem.name) + '</strong><small>' + escape(gem.family) + '</small></button>';
     }).join('');
     const ready = canOpenCase(activeRoute);
@@ -76,7 +120,11 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#case-name').textContent = activeRoute.caseTitle;
     $('#case-status').textContent = completed.has(activeRoute.id)
       ? '案件已解决，可以再玩。'
-      : ready ? '证据已齐。准备好推理了吗？' : '集齐本章的 10 枚印章后开启。';
+      : ready ? '证据已齐。准备好推理了吗？' : caseHint(activeRoute);
+  }
+  function caseHint(route) {
+    const left = route.ids.length - count(route);
+    return left ? '再收集 ' + left + ' 枚印章，就能开始破案。' : '本章印章已集齐，可以去破案啦！';
   }
   function renderProgress() {
     const gemCount = [...gems.keys()].filter(id => completed.has(id)).length;
@@ -100,11 +148,6 @@ document.addEventListener('DOMContentLoaded', () => {
       button.querySelector('.marker').textContent = done ? '✓' : index + 1;
       button.setAttribute('aria-label', '探索' + title(button.dataset.station) + (done ? '，已获得印章' : ''));
     });
-    const next = recommend();
-    $('#start-title').textContent = next ? (gemCount ? '晶晶找到下一条线索啦！' : '晶晶在紫水晶洞等你。') : '全岛调查完成！';
-    $('#start-note').textContent = next ? '五章可以自由探索。每站两题，集齐印章解锁本章案件。' : '把最有趣的证据写进手记，或回到喜欢的地点再探索。';
-    $('#start-button').dataset.station = next || routes[0].ids[0];
-    $('#start-button').innerHTML = (next ? (gemCount ? '继续 · ' : '出发 · ') + escape(taskName(next)) : '重游紫水晶洞') + icon('arrow');
     renderRoutes();
   }
 
@@ -125,6 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let question;
     let right;
     let explanation;
+    let hint;
     if (number % 3 === 0 && gem.family.endsWith('家族')) {
       const same = pool.find(item => item.family === gem.family);
       const similar = pool.find(item => item.family !== gem.family && item.color === gem.color);
@@ -133,6 +177,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cards = [same, similar, different];
         right = same;
         question = '哪张卡能和' + gem.name + '放进同一个矿物家族展柜？';
+        hint = '对照家族名称。颜色接近的两颗宝石，家族也相同吗？';
         explanation = same.name + '和' + gem.name + '都属于' + gem.family + '。' + similar.name + '虽然颜色相似，分类却不同。';
       }
     }
@@ -146,18 +191,25 @@ document.addEventListener('DOMContentLoaded', () => {
       const mode = number % 4;
       right = [hard, middle, soft, middle][mode];
       question = [
-        '只比较抗刮划能力，哪种材料的整个硬度范围最高？',
-        '选一张卡：硬度下限至少为 ' + min(middle) + '，同时在符合条件的材料里硬度最低。',
+        '哪种材料最不容易被刮花？',
+        '最低硬度要达到 ' + min(middle) + '。符合条件的材料里，哪种最软？',
         '给这三种材料分袋收纳。哪种最需要防止被另外两种刮花？',
-        '选一张卡：硬度上限不能超过 ' + max(middle) + '，同时在符合条件的材料里硬度最高。'
+        '最高硬度不能超过 ' + max(middle) + '。符合条件的材料里，哪种最硬？'
+      ][mode];
+      hint = [
+        '数字越大，越不容易被刮花。找找哪张卡的数字最大。',
+        '先看每张卡最小的数字，排除小于 ' + min(middle) + ' 的卡。剩下的哪张数字更小？',
+        '硬度小的更容易被刮花。试着把三张卡从软到硬排一排。',
+        '先看每张卡最大的数字，排除超过 ' + max(middle) + ' 的卡。剩下的哪张数字更大？'
       ][mode];
       explanation = '把范围从低到高排好：' + [soft, middle, hard].map(item => item.name + '（' + item.hardness + '）').join('、') +
         '。根据这道题的条件，选择' + right.name + '。硬度描述抗刮划能力。';
     }
     return {
       ...makeQuestion(question, right.name, cards.filter(item => item !== right).map(item => item.name), explanation, number + 1),
-      evidence: (cards.includes(gem) ? rotate(cards, number % cards.length) : [gem, ...rotate(cards, number % cards.length)])
-        .map(item => item.name + ' · ' + item.family + ' · 硬度 ' + item.hardness)
+      hint,
+      reference: cards.includes(gem) ? '硬度越大，越不容易被刮花。' : gem.name + '属于' + gem.family + '。',
+      labels: new Map(cards.map(item => [item.name, cards.includes(gem) ? '硬度 ' + item.hardness : item.family]))
     };
   }
   function header(label) {
@@ -176,41 +228,46 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function observe() {
     const gem = current.gem;
+    const back = current.review ? '回到第' + (questionIndex ? '二' : '一') + '题' : '';
     if (!gem) {
       return '<div class="challenge"><span class="fact-label">晶晶的案件档案</span><h2 id="dialog-title">' +
         escape(current.route.caseTitle) + '</h2><p>仔细看调查记录，两题都要用到这些证据。</p>' +
-        evidenceList(current.evidence) + '<button class="action" data-next>开始推理 ' + icon('arrow') + '</button></div>';
+        evidenceList(current.evidence) + '<button class="action" data-next>' + (back || '开始推理') + ' ' + icon('arrow') + '</button></div>';
     }
     const photo = !gem.illustration;
     const picture = photo ? 'assets/' + gem.id + '.jpg' : 'assets/gem-symbol.svg';
-    return '<div class="observation"><figure class="specimen" style="--specimen-bg:' + current.route.tint + '">' +
+    return '<div class="observation"><figure class="specimen' + (photo ? '' : ' symbol') + '" style="--specimen-bg:' + current.route.tint + '">' +
       '<img src="' + picture + '" alt="' + escape(photo ? gem.name + '标本照片' : '宝石图标') + '">' +
       '<small>' + (photo ? '标本照片 · ' : '图标 · ') + escape(gem.en) + '</small></figure><div>' +
       '<span class="fact-label">' + icon('eye') + '先读线索，再下结论</span><h2 id="dialog-title">' + escape(gem.name) + '</h2>' +
-      evidenceList(current.evidence) +
-      '<a class="detail-source" href="' + escape(gem.source.url) + '" target="_blank" rel="noopener noreferrer">' +
-      escape(gem.source.label) + ' ↗</a><br><button class="action" data-next>证据看好啦 ' + icon('arrow') + '</button></div></div>';
+      (current.clue ? '<p class="key-clue">' + escape(current.clue) + '</p>' : '') +
+      '<details class="quiz-evidence"' + (current.review || !current.clue ? ' open' : '') + '><summary>观察、形成和用途</summary>' +
+      evidenceList(current.evidence) + '<a class="detail-source" href="' + escape(gem.source.url) + '" target="_blank" rel="noopener noreferrer">' +
+      escape(gem.source.label) + ' ↗</a></details><button class="action" data-next>' + (back || '证据看好啦') + ' ' + icon('arrow') + '</button></div></div>';
   }
   function challenge() {
     const question = current.questions[questionIndex];
-    const evidence = question.evidence || current.evidence;
+    const evidence = question.labels
+      ? '<p class="compare-tip">' + escape(question.reference) + '</p>'
+      : '<details class="quiz-evidence"' + (!current.gem || failures ? ' open' : '') +
+        '><summary>查看证据卡</summary>' + evidenceList(current.clue ? [current.clue] : current.evidence) + '</details>';
     return '<div class="challenge"><span class="fact-label">' + (questionIndex ? '② 比较与推理' : '① 线索挑战') +
       '</span><h2 id="dialog-title">' + escape(question.question) + '</h2>' +
-      '<details class="quiz-evidence"' + (!current.gem || question.evidence ? ' open' : '') +
-      '><summary>查看证据卡</summary>' + evidenceList(evidence) + '</details><div id="answers">' +
+      evidence + '<div id="answers">' +
       question.options.map((option, index) => '<button class="answer-button" data-answer="' + index + '"><span class="answer-letter">' +
-        String.fromCharCode(65 + index) + '</span><span>' + escape(option) + '</span></button>').join('') +
+        String.fromCharCode(65 + index) + '</span><span>' + escape(option) + '</span>' +
+        (question.labels ? '<small>' + escape(question.labels.get(option)) + '</small>' : '') + '</button>').join('') +
       '</div><div class="feedback" id="feedback" role="status" hidden></div><button class="challenge-back" data-observe>回看完整档案</button></div>';
   }
   function done() {
     const gem = current.gem;
-    const next = nextInRoute();
+    const next = recommend(current.route);
     const allCases = routes.every(route => completed.has(route.id));
     const heading = allCases ? '宝石研究员，调查完成！' : gem ? gem.name + '印章到手！' : '「' + current.route.caseTitle + '」破解啦！';
     return '<div class="celebrate" style="--stamp-color:#407559;--stamp-bg:' + current.route.tint +
       '"><div class="big-stamp" aria-hidden="true">' + icon(gem ? 'gem' : 'stamp') + '</div><h2 id="dialog-title">' +
       escape(heading) + '</h2><p>' + (allCases ? '你收集了全岛的 ' + total + ' 枚印章，并破解了 ' + routes.length + ' 件案件。' :
-        gem ? '你找到了线索，还用资料支持了自己的判断。' : '你用本章的证据破案，收下一枚章节勋章。') +
+        gem ? current.route.title + ' · ' + count(current.route) + ' / ' + current.route.ids.length + ' 枚。' + caseHint(current.route) : '你用本章的证据破案，收下一枚章节勋章。') +
       '</p><div class="island-handoff">' + (next ? '<button class="action" data-station="' + next + '">继续 · ' +
         escape(taskName(next)) + ' ' + icon('arrow') + '</button>' : '') +
       '<button class="action secondary" data-close>回到冒险地图</button>' + (gem ?
@@ -222,14 +279,16 @@ document.addEventListener('DOMContentLoaded', () => {
     content.innerHTML = header(current.gem ? current.route.title + ' · ' + current.gem.name : current.route.title + ' · 综合案件') +
       stepper() + (step === 'observe' ? observe() : step === 'quiz' ? challenge() : done()) +
       '<div class="dialog-safety">' + icon('leaf') +
-      (step === 'done' ? '观察实物时轻拿轻放。' : '离开后可从头再玩这一站，已领取的印章会保留。') + '</div>';
+      (!trailSaved || !stampsSaved ? saveWarning :
+        step === 'done' ? '进度已保存在当前浏览器。' : completed.has(current.id) ? '正在重玩，原来的记录会保留。' :
+        '可以随时回地图，下次在这个浏览器接着玩。') + '</div>';
     dialog.scrollTop = 0;
     const heading = $('#dialog-title');
     heading.tabIndex = -1;
     if (dialog.open) heading.focus({preventScroll:true});
   }
   function open(id, opener) {
-    const route = routes.find(route => route.id === id || route.ids.includes(id));
+    const route = routeOf(id);
     if (!route || (id === route.id && !canOpenCase(route))) return;
     const gem = gems.get(id);
     activeRoute = route;
@@ -242,7 +301,7 @@ document.addEventListener('DOMContentLoaded', () => {
         gem.intro, gem.family + ' · 主要成分 ' + gem.formula + ' · 莫氏硬度 ' + gem.hardness,
         gem.formation, '用途 · ' + gem.use
       ];
-      current = {id, route, gem, evidence, questions:[gem.quiz, comparison(gem, allowed.indexOf(id))]};
+      current = {id, route, gem, evidence, clue:clues[id], questions:[gem.quiz, comparison(gem, allowed.indexOf(id))]};
       document.dispatchEvent(new CustomEvent('gemstone:visited', {detail:{id}}));
     } else {
       current = {
@@ -251,9 +310,15 @@ document.addEventListener('DOMContentLoaded', () => {
           makeQuestion(prompt, right, [a,b], explanation, routes.indexOf(route) + index))
       };
     }
-    render('observe');
+    if (!completed.has(id)) remember(id);
+    const draft = !completed.has(id) && trail.drafts[id];
+    const resume = draft && draft.every((choice, i) => current.questions[i].answer === choice);
+    current.answers = resume ? [...draft] : [];
+    questionIndex = Math.min(1, current.answers.length);
+    render(resume ? 'quiz' : 'observe');
     if (!dialog.open) dialog.showModal();
-    $('#dialog-title').focus({preventScroll:true});
+    if (current.answers.length === 2) answer(current.answers[1]);
+    else $('#dialog-title').focus({preventScroll:true});
   }
   function answer(index) {
     const question = current.questions[questionIndex];
@@ -266,11 +331,15 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     const last = questionIndex === current.questions.length - 1;
     if (correct && last) solvedId = current.id;
+    if (correct) {
+      current.answers[questionIndex] = index;
+      if (!completed.has(current.id)) remember(current.id, current.answers);
+    }
     if (!correct) failures += 1;
     feedback.hidden = false;
-    feedback.innerHTML = '<strong>' + (correct ? '✦ 判断有根据！' : '再看看证据，试一次。') +
+    feedback.innerHTML = '<strong>' + (correct ? '✦ 判断有根据！' : '再找一条线索吧！') +
       '</strong><p>' + escape(correct || failures >= 2 ? question.explanation :
-        '打开题目下方的证据卡，找一条能排除你刚才选择的记录。') + '</p><button class="action" data-' +
+        question.hint || '再读一遍证据卡，找出和你选的说法不一样的地方。') + '</p><button class="action" data-' +
       (correct ? (last ? 'collect' : 'advance') : 'retry') + '>' +
       (correct ? (last ? (current.gem ? '收下发现印章' : '提交案件结论') : '进入第二题') : '重新判断') + '</button>';
     feedback.querySelector('button').focus();
@@ -280,6 +349,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!button) return;
     if (button.dataset.route) {
       activeRoute = routes.find(route => route.id === button.dataset.route);
+      if (routeOf(trail.last) !== activeRoute) remember(completed.has(activeRoute.id) ? activeRoute.id : recommend(activeRoute));
       renderRoutes();
       $('#route-picker [aria-pressed="true"]').focus();
       return;
@@ -287,8 +357,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (button.dataset.station) { open(button.dataset.station, button); return; }
     if (!button.closest('#explore-dialog') || !current) return;
     if (button.hasAttribute('data-close')) dialog.close();
-    if (button.hasAttribute('data-next') || button.hasAttribute('data-retry')) render('quiz');
-    if (button.hasAttribute('data-observe')) { solvedId = null; render('observe'); }
+    if (button.hasAttribute('data-next') || button.hasAttribute('data-retry')) {
+      if (!completed.has(current.id)) remember(current.id, current.answers);
+      render('quiz');
+      if (current.answers.length > questionIndex) answer(current.answers[questionIndex]);
+    }
+    if (button.hasAttribute('data-observe')) { current.review = true; render('observe'); }
     if (button.hasAttribute('data-answer') && step === 'quiz') answer(Number(button.dataset.answer));
     if (button.hasAttribute('data-advance')) {
       questionIndex += 1;
@@ -298,7 +372,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (button.hasAttribute('data-collect') && progress.canCollect(current.id, solvedId, step, allowed)) {
       completed.add(current.id);
       progress.read(getStorage(), allowed).forEach(id => completed.add(id));
-      setSaveStatus(progress.save(getStorage(), [...completed], allowed));
+      stampsSaved = progress.save(getStorage(), [...completed], allowed);
+      remember(current.id);
       renderProgress();
       render('done');
     }
@@ -322,6 +397,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   });
   window.addEventListener('storage', event => {
+    if (event.key === progress.trailKey && trailSaved) {
+      trail = progress.readTrail(getStorage(), allowed);
+      if (!dialog.open) renderRoutes();
+      return;
+    }
     if (event.key !== progress.key) return;
     progress.read(getStorage(), allowed).forEach(id => completed.add(id));
     renderProgress();

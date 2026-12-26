@@ -61,3 +61,63 @@
   #explore-dialog .specimen { margin-bottom:15px; }
 }
 .trail-jump { display:inline-flex; min-height:40px; align-items:center; color:#28543d; font-weight:800; text-underline-offset:4px; }
+
+/* Make the next playable step available before the map, including on phones. */
+#view-island .quick-start { margin:0 0 22px; }
+#start-button, #explore-dialog .action { min-height:46px; font-size:15px; white-space:normal; line-height:1.5; }
+#start-button { flex-shrink:0; color:#573f12; }
+.trail-number.pending { background:#ffe297; color:#68460b; }
+#explore-dialog { overscroll-behavior:contain; }
+html:has(#explore-dialog[open]) { overflow:hidden; }
+#explore-dialog .dialog-header { position:sticky; top:0; z-index:2; padding:8px 18px; }
+#explore-dialog .dialog-route { font-size:14px; color:#345d39; }
+#explore-dialog .close-button { height:44px; width:44px; flex-shrink:0; }
+#explore-dialog .stepper { color:#62734f; font-size:12px; }
+#explore-dialog .stepper .active { color:#225e3b; }
+#explore-dialog .stepper .active b { background:#25623e; }
+#explore-dialog .fact-label { font-size:13px; color:#42672c; }
+#explore-dialog .specimen small, #explore-dialog .dialog-safety { font-size:12px; color:#55694d; }
+#explore-dialog .specimen.symbol img { height:130px; }
+#explore-dialog .evidence-list { font-size:15px; overflow-wrap:anywhere; }
+#explore-dialog .quiz-evidence { padding:0 12px; }
+#explore-dialog summary { padding:11px 0; line-height:1.5; }
+#explore-dialog .quiz-evidence ul { margin:0 0 12px; }
+#explore-dialog .key-clue { background:#fff5cc; padding:12px 15px; border-radius:12px; color:#604613; font-size:16px; line-height:1.75; margin:0 0 12px; }
+#explore-dialog .observation .action { margin-top:4px; }
+#explore-dialog .observation .detail-source { display:inline-block; padding-bottom:12px; }
+#explore-dialog .challenge-back { color:#42643a; min-height:44px; font-size:14px; text-underline-offset:4px; }
+#explore-dialog .answer-button { font-size:16px; color:#315536; }
+#explore-dialog .answer-letter { font-size:14px; color:#36562e; }
+#explore-dialog .answer-button small {
+  color:#274d3a; background:#e7f2e6; border-radius:9px; padding:4px 10px;
+  font-size:14px; font-variant-numeric:tabular-nums; margin-left:auto; flex-shrink:0;
+}
+#explore-dialog .answer-button.wrong { color:#714e1e; }
+#explore-dialog .answer-button.wrong .answer-letter { background:#ffd484; color:#653e09; }
+#explore-dialog .answer-button.correct .answer-letter { color:white; background:#387346; }
+#explore-dialog .compare-tip { color:#365637; margin:0 0 15px; font-size:15px; }
+#explore-dialog .feedback { font-size:15px; color:#33572f; }
+#explore-dialog .action.secondary { color:#46673a; }
+@media(max-width:720px) {
+  #view-island .quick-start { display:block; padding:14px 16px 17px; margin-bottom:18px; }
+  #start-button { width:100%; margin-top:12px; padding-inline:10px; }
+  #view-island .start-copy strong { font-size:15px; }
+  #view-island .start-copy p { font-size:13px; margin-top:2px; }
+  #explore-dialog .specimen img { height:160px; padding:6px; }
+  #explore-dialog .specimen.symbol { display:flex; align-items:center; }
+  #explore-dialog .specimen.symbol img { height:50px; width:50px; }
+  #explore-dialog .specimen { margin:0 0 12px; }
+  #explore-dialog .observation, #explore-dialog .challenge { padding:16px; }
+  #explore-dialog .challenge h2 { font-size:20px; line-height:1.55; }
+  #explore-dialog .answer-button { padding:10px; gap:8px; }
+  #explore-dialog .answer-button small { padding:3px 7px; max-width:48%; }
+  #explore-dialog .dialog-header { padding:6px 12px; }
+  #explore-dialog .stepper { gap:5px; padding:14px 6px 0; }
+  #explore-dialog .stepper i { width:7px; }
+}
+@media(max-width:365px) {
+  #explore-dialog .stepper i { display:none; }
+  #explore-dialog .stepper span { gap:2px; }
+  #explore-dialog .answer-button { font-size:15px; }
+  #explore-dialog .answer-button small { font-size:13px; }
+}
